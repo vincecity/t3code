@@ -30,6 +30,7 @@ declare const chrome: {
     setPanelBehavior?: (options: { openPanelOnActionClick: boolean }) => Promise<void>;
   };
   tabs: {
+    create: (createProperties: { url: string }) => void;
     query: (
       queryInfo: { active: boolean; currentWindow: boolean },
       callback: (tabs: Array<{ id?: number; url?: string }>) => void,

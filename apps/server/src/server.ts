@@ -83,6 +83,7 @@ import {
   designExtensionSelectionRouteLayer,
   designExtensionSessionRouteLayer,
   designExtensionStateRouteLayer,
+  designExtensionTargetRouteLayer,
 } from "./designExtension/http.ts";
 
 const PtyAdapterLive = Layer.unwrap(
@@ -275,6 +276,7 @@ export const makeRoutesLayer = Layer.mergeAll(
   designExtensionSelectionRouteLayer,
   designExtensionSessionRouteLayer,
   designExtensionStateRouteLayer,
+  designExtensionTargetRouteLayer,
   orchestrationDispatchRouteLayer,
   orchestrationSnapshotRouteLayer,
   otlpTracesProxyRouteLayer,

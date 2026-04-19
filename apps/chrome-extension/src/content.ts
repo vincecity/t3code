@@ -5,35 +5,17 @@ import type {
   ChromeDesignExtensionViewport,
 } from "@t3tools/contracts";
 
+import { buildManagedPatchCss, selectorQueriesForRebind } from "./contentLogic.ts";
 import type { BrowserSelectionSnapshot, ExtensionRuntimeMessage } from "./shared/messages.ts";
 
 const OVERLAY_ID = "t3-design-extension-overlay";
-const SUPPORTED_PATCH_KEYS = [
-  "backgroundColor",
-  "borderRadius",
-  "color",
-  "fontSize",
-  "fontWeight",
-  "gap",
-  "lineHeight",
-  "margin",
-  "marginBottom",
-  "marginLeft",
-  "marginRight",
-  "marginTop",
-  "maxWidth",
-  "padding",
-  "paddingBottom",
-  "paddingLeft",
-  "paddingRight",
-  "paddingTop",
-  "textAlign",
-  "width",
-] as const;
+const PATCH_STYLE_ID = "t3-design-extension-patch-style";
+const SELECTED_ATTR = "data-t3-design-selected";
 
 let selecting = false;
 let hoveredElement: HTMLElement | null = null;
 let selectedElement: HTMLElement | null = null;
+let selectedSnapshot: BrowserSelectionSnapshot | null = null;
 let currentPatch: ChromeDesignExtensionVisualPatch = {};
 
 function isElementNode(value: unknown): value is HTMLElement {
@@ -68,6 +50,17 @@ function resolveOverlay() {
   });
   document.documentElement.append(overlay);
   return overlay;
+}
+
+function resolvePatchStyleTag() {
+  let styleTag = document.getElementById(PATCH_STYLE_ID) as HTMLStyleElement | null;
+  if (styleTag) {
+    return styleTag;
+  }
+  styleTag = document.createElement("style");
+  styleTag.id = PATCH_STYLE_ID;
+  document.head.append(styleTag);
+  return styleTag;
 }
 
 function hideOverlay() {
@@ -179,20 +172,45 @@ function buildComputedStylePatch(element: HTMLElement): ChromeDesignExtensionVis
     fontSize: style.fontSize,
     fontWeight: style.fontWeight,
     lineHeight: style.lineHeight,
+    margin: style.margin,
+    maxWidth: style.maxWidth,
     padding: style.padding,
+    width: style.width,
   };
 }
 
-function buildSelectionSnapshot(element: HTMLElement): BrowserSelectionSnapshot {
+function buildParentSummary(element: HTMLElement) {
+  const parent = element.parentElement;
+  if (!parent) {
+    return undefined;
+  }
+  const parts = [parent.tagName.toLowerCase()];
+  const textSnippet = getTextSnippet(parent);
+  if (textSnippet) {
+    parts.push(textSnippet);
+  }
+  return parts.join(" · ");
+}
+
+function buildChildTagNames(element: HTMLElement) {
+  return Array.from(
+    new Set(Array.from(element.children).map((child) => child.tagName.toLowerCase())),
+  ).slice(0, 6);
+}
+
+function buildSelectionSnapshot(element: HTMLElement, stale = false): BrowserSelectionSnapshot {
   const rect = element.getBoundingClientRect();
   const ariaLabel = element.ariaLabel?.trim();
   const role = element.getAttribute("role")?.trim();
+  const parentSummary = buildParentSummary(element);
   const textSnippet = getTextSnippet(element);
   const snapshot: ChromeDesignExtensionSelectedElement = {
     ...(ariaLabel ? { ariaLabel } : {}),
+    childTagNames: buildChildTagNames(element),
     classList: Array.from(element.classList).filter((className) => className.trim().length > 0),
     computedStyle: buildComputedStylePatch(element),
     ...(element.id.trim() ? { id: element.id.trim() } : {}),
+    ...(parentSummary ? { parentSummary } : {}),
     rect: {
       height: Math.max(0, Math.round(rect.height)),
       left: rect.left,
@@ -209,39 +227,96 @@ function buildSelectionSnapshot(element: HTMLElement): BrowserSelectionSnapshot 
     pageTitle: document.title.trim().length > 0 ? document.title.trim() : null,
     pageUrl: window.location.href,
     selectedElement: snapshot,
+    ...(stale ? { stale } : {}),
     viewport: buildViewport(),
   };
 }
 
-function clearManagedPatch(element: HTMLElement | null) {
-  if (!element) {
-    return;
-  }
-  for (const key of SUPPORTED_PATCH_KEYS) {
-    element.style.removeProperty(key.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`));
-  }
+function clearSelectedMarker(element: HTMLElement | null) {
+  element?.removeAttribute(SELECTED_ATTR);
 }
 
-function applyManagedPatch(element: HTMLElement | null, patch: ChromeDesignExtensionVisualPatch) {
+function markSelectedElement(element: HTMLElement | null) {
   if (!element) {
     return;
   }
-  clearManagedPatch(element);
-  for (const key of SUPPORTED_PATCH_KEYS) {
-    const value = patch[key];
-    if (!value) {
-      continue;
+  element.setAttribute(SELECTED_ATTR, "true");
+}
+
+function setSelectedElement(nextElement: HTMLElement | null) {
+  if (selectedElement === nextElement) {
+    return;
+  }
+  clearSelectedMarker(selectedElement);
+  selectedElement = nextElement;
+  markSelectedElement(selectedElement);
+}
+
+function applyManagedPatch(patch: ChromeDesignExtensionVisualPatch) {
+  currentPatch = patch;
+  resolvePatchStyleTag().textContent = buildManagedPatchCss(SELECTED_ATTR, patch);
+}
+
+function clearManagedPatch() {
+  currentPatch = {};
+  resolvePatchStyleTag().textContent = "";
+}
+
+function publishCurrentSelection(stale = false) {
+  if (!selectedElement) {
+    if (selectedSnapshot) {
+      chrome.runtime.sendMessage({
+        type: "design-extension/selection-updated",
+        selection: {
+          ...selectedSnapshot,
+          stale: true,
+        },
+      } satisfies ExtensionRuntimeMessage);
     }
-    const cssName = key.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
-    element.style.setProperty(cssName, value, "important");
+    return;
   }
-}
-
-function publishSelection(element: HTMLElement) {
+  selectedSnapshot = buildSelectionSnapshot(selectedElement, stale);
   chrome.runtime.sendMessage({
     type: "design-extension/selection-updated",
-    selection: buildSelectionSnapshot(element),
+    selection: selectedSnapshot,
   } satisfies ExtensionRuntimeMessage);
+}
+
+function tryRebindSelectedElement() {
+  if (!selectedSnapshot) {
+    return false;
+  }
+  for (const query of selectorQueriesForRebind(selectedSnapshot.selectedElement.selectors)) {
+    const candidate = document.querySelector(query);
+    if (isElementNode(candidate)) {
+      setSelectedElement(candidate);
+      applyManagedPatch(currentPatch);
+      showOverlayForElement(candidate);
+      publishCurrentSelection(false);
+      return true;
+    }
+  }
+  return false;
+}
+
+function resetPageSession() {
+  selecting = false;
+  hoveredElement = null;
+  clearManagedPatch();
+  clearSelectedMarker(selectedElement);
+  selectedElement = null;
+  selectedSnapshot = null;
+  hideOverlay();
+}
+
+function handleSelectionInvalidated() {
+  if (tryRebindSelectedElement()) {
+    return;
+  }
+  clearSelectedMarker(selectedElement);
+  selectedElement = null;
+  hideOverlay();
+  publishCurrentSelection(true);
 }
 
 function handlePointerMove(event: MouseEvent) {
@@ -264,11 +339,11 @@ function handlePointerClick(event: MouseEvent) {
   }
   event.preventDefault();
   event.stopPropagation();
-  selectedElement = hoveredElement;
+  setSelectedElement(hoveredElement);
   selecting = false;
-  applyManagedPatch(selectedElement, currentPatch);
+  applyManagedPatch(currentPatch);
   showOverlayForElement(selectedElement);
-  publishSelection(selectedElement);
+  publishCurrentSelection(false);
 }
 
 function setSelectMode(enabled: boolean) {
@@ -282,6 +357,34 @@ function setSelectMode(enabled: boolean) {
   }
 }
 
+function handleSelectionLiveness() {
+  if (selectedElement && !selectedElement.isConnected) {
+    handleSelectionInvalidated();
+  }
+}
+
+function installNavigationReset() {
+  const originalPushState = window.history.pushState.bind(window.history);
+  const originalReplaceState = window.history.replaceState.bind(window.history);
+
+  window.history.pushState = (...args) => {
+    resetPageSession();
+    return originalPushState(...args);
+  };
+  window.history.replaceState = (...args) => {
+    resetPageSession();
+    return originalReplaceState(...args);
+  };
+
+  window.addEventListener("hashchange", resetPageSession);
+  window.addEventListener("pagehide", resetPageSession);
+  window.addEventListener("popstate", resetPageSession);
+}
+
+const mutationObserver = new MutationObserver(() => {
+  handleSelectionLiveness();
+});
+
 window.addEventListener("mousemove", handlePointerMove, true);
 window.addEventListener("click", handlePointerClick, true);
 window.addEventListener(
@@ -292,6 +395,8 @@ window.addEventListener(
 window.addEventListener("resize", () =>
   showOverlayForElement(selecting ? hoveredElement : selectedElement),
 );
+mutationObserver.observe(document.documentElement, { childList: true, subtree: true });
+installNavigationReset();
 
 chrome.runtime.onMessage.addListener((message: unknown) => {
   const runtimeMessage = message as ExtensionRuntimeMessage;
@@ -300,18 +405,20 @@ chrome.runtime.onMessage.addListener((message: unknown) => {
     return;
   }
   if (runtimeMessage.type === "design-extension/apply-patch") {
-    currentPatch = runtimeMessage.patch;
-    applyManagedPatch(selectedElement, currentPatch);
+    applyManagedPatch(runtimeMessage.patch);
     if (selectedElement) {
-      publishSelection(selectedElement);
+      publishCurrentSelection(false);
     }
     return;
   }
   if (runtimeMessage.type === "design-extension/clear-patch") {
-    currentPatch = {};
-    clearManagedPatch(selectedElement);
+    clearManagedPatch();
     if (selectedElement) {
-      publishSelection(selectedElement);
+      publishCurrentSelection(false);
     }
+    return;
+  }
+  if (runtimeMessage.type === "design-extension/clear-session") {
+    resetPageSession();
   }
 });

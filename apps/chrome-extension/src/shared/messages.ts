@@ -8,6 +8,7 @@ export interface BrowserSelectionSnapshot {
   readonly pageTitle: string | null;
   readonly pageUrl: string;
   readonly selectedElement: ChromeDesignExtensionSelectedElement;
+  readonly stale?: boolean;
   readonly viewport: ChromeDesignExtensionViewport;
 }
 
@@ -18,6 +19,9 @@ export type ExtensionRuntimeMessage =
     }
   | {
       readonly type: "design-extension/clear-patch";
+    }
+  | {
+      readonly type: "design-extension/clear-session";
     }
   | {
       readonly type: "design-extension/selection-updated";

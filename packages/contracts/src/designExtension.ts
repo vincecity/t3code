@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 
 import {
+  EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
   ProjectId,
@@ -11,6 +12,14 @@ import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./orchestration.ts";
 
 const CssValue = TrimmedNonEmptyString;
+
+export const ChromeDesignExtensionIntent = Schema.Literals([
+  "implement",
+  "refine",
+  "variants",
+  "match-reference",
+]);
+export type ChromeDesignExtensionIntent = typeof ChromeDesignExtensionIntent.Type;
 
 export const ChromeDesignExtensionViewport = Schema.Struct({
   height: NonNegativeInt,
@@ -60,11 +69,15 @@ export type ChromeDesignExtensionVisualPatch = typeof ChromeDesignExtensionVisua
 
 export const ChromeDesignExtensionSelectedElement = Schema.Struct({
   ariaLabel: Schema.optionalKey(TrimmedNonEmptyString),
+  childTagNames: Schema.Array(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   classList: Schema.Array(TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   computedStyle: Schema.optionalKey(ChromeDesignExtensionVisualPatch),
   id: Schema.optionalKey(TrimmedNonEmptyString),
+  parentSummary: Schema.optionalKey(TrimmedNonEmptyString),
   rect: ChromeDesignExtensionElementRect,
   role: Schema.optionalKey(TrimmedNonEmptyString),
   selectors: Schema.Array(ChromeDesignExtensionElementSelector).pipe(
@@ -100,14 +113,26 @@ export const ChromeDesignExtensionSessionBootstrapResult = Schema.Struct({
 export type ChromeDesignExtensionSessionBootstrapResult =
   typeof ChromeDesignExtensionSessionBootstrapResult.Type;
 
+export const ChromeDesignExtensionThreadTarget = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  projectTitle: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  threadTitle: TrimmedNonEmptyString,
+  updatedAt: IsoDateTime,
+});
+export type ChromeDesignExtensionThreadTarget = typeof ChromeDesignExtensionThreadTarget.Type;
+
 export const ChromeDesignExtensionSelectionImport = Schema.Struct({
   createdAt: IsoDateTime,
+  intent: Schema.optionalKey(ChromeDesignExtensionIntent),
   pageTitle: Schema.optionalKey(TrimmedNonEmptyString),
   pageUrl: TrimmedNonEmptyString,
   patch: ChromeDesignExtensionVisualPatch,
   prompt: Schema.optionalKey(Schema.String),
+  referenceUrl: Schema.optionalKey(TrimmedNonEmptyString),
   selectedElement: ChromeDesignExtensionSelectedElement,
-  threadId: Schema.optionalKey(ThreadId),
+  target: ChromeDesignExtensionThreadTarget,
   viewport: ChromeDesignExtensionViewport,
 });
 export type ChromeDesignExtensionSelectionImport = typeof ChromeDesignExtensionSelectionImport.Type;
@@ -135,10 +160,17 @@ export type ChromeDesignExtensionPendingImportResponse =
   typeof ChromeDesignExtensionPendingImportResponse.Type;
 
 export const ChromeDesignExtensionConsumeImportRequest = Schema.Struct({
+  target: ChromeDesignExtensionThreadTarget,
   sequence: NonNegativeInt,
 });
 export type ChromeDesignExtensionConsumeImportRequest =
   typeof ChromeDesignExtensionConsumeImportRequest.Type;
+
+export const ChromeDesignExtensionSetTargetRequest = Schema.Struct({
+  target: ChromeDesignExtensionThreadTarget,
+});
+export type ChromeDesignExtensionSetTargetRequest =
+  typeof ChromeDesignExtensionSetTargetRequest.Type;
 
 export const ChromeDesignExtensionConsumeImportReceipt = Schema.Struct({
   consumedSequence: NonNegativeInt,
@@ -147,6 +179,7 @@ export type ChromeDesignExtensionConsumeImportReceipt =
   typeof ChromeDesignExtensionConsumeImportReceipt.Type;
 
 export const ChromeDesignExtensionState = Schema.Struct({
+  activeTarget: Schema.optionalKey(ChromeDesignExtensionThreadTarget),
   cwd: TrimmedNonEmptyString,
   environment: ExecutionEnvironmentDescriptor,
   latestImportAt: Schema.optionalKey(IsoDateTime),

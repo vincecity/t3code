@@ -3,10 +3,12 @@ import {
   type ChromeDesignExtensionConsumeImportReceipt,
   type ChromeDesignExtensionImportedSelection,
   type ChromeDesignExtensionPendingImportResponse,
+  ChromeDesignExtensionSetTargetRequest,
   ChromeDesignExtensionSelectionImport,
   type ChromeDesignExtensionSelectionReceipt,
   type ChromeDesignExtensionSessionBootstrapResult,
   type ChromeDesignExtensionState,
+  type ChromeDesignExtensionThreadTarget,
 } from "@t3tools/contracts";
 import { Data, Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
@@ -17,6 +19,7 @@ import { isLoopbackHostname } from "../http.ts";
 
 const AUTHORIZATION_PREFIX = "Bearer ";
 const SESSION_TTL_MS = 1000 * 60 * 30;
+const ACTIVE_TARGET_TTL_MS = 1000 * 8;
 
 interface DesignExtensionSessionRecord {
   readonly expiresAtMs: number;
@@ -24,9 +27,11 @@ interface DesignExtensionSessionRecord {
 
 const designExtensionSessions = new Map<string, DesignExtensionSessionRecord>();
 let latestImportAt: string | null = null;
-let latestImportPayload: ChromeDesignExtensionSelectionImport | null = null;
 let latestImportSequence = 0;
-let latestConsumedSequence = 0;
+const importsByTargetKey = new Map<string, ChromeDesignExtensionImportedSelection>();
+const consumedSequenceByTargetKey = new Map<string, number>();
+let activeTargetRecord: { target: ChromeDesignExtensionThreadTarget; expiresAtMs: number } | null =
+  null;
 
 class DesignExtensionHttpError extends Data.TaggedError("DesignExtensionHttpError")<{
   readonly message: string;
@@ -37,7 +42,9 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function parseBearerToken(request: HttpServerRequest.HttpServerRequest): string | null {
+export function parseDesignExtensionBearerToken(
+  request: HttpServerRequest.HttpServerRequest,
+): string | null {
   const header = request.headers["authorization"];
   if (typeof header !== "string" || !header.startsWith(AUTHORIZATION_PREFIX)) {
     return null;
@@ -46,12 +53,105 @@ function parseBearerToken(request: HttpServerRequest.HttpServerRequest): string 
   return token.length > 0 ? token : null;
 }
 
+export function isAllowedDesignExtensionOrigin(origin: string | null | undefined) {
+  if (!origin) {
+    return true;
+  }
+  try {
+    const url = new URL(origin);
+    if (url.protocol === "chrome-extension:") {
+      return true;
+    }
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") && isLoopbackHostname(url.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function cleanupExpiredSessions(nowMs: number) {
   for (const [token, session] of designExtensionSessions) {
     if (session.expiresAtMs <= nowMs) {
       designExtensionSessions.delete(token);
     }
   }
+}
+
+function targetKey(input: { environmentId: string; threadId: string }) {
+  return `${input.environmentId}::${input.threadId}`;
+}
+
+export function __resetDesignExtensionRouteStateForTests() {
+  designExtensionSessions.clear();
+  latestImportAt = null;
+  latestImportSequence = 0;
+  importsByTargetKey.clear();
+  consumedSequenceByTargetKey.clear();
+  activeTargetRecord = null;
+}
+
+export function __recordDesignExtensionImportForTests(input: {
+  importedAt: string;
+  payload: ChromeDesignExtensionSelectionImport;
+  sequence: number;
+}) {
+  latestImportAt = input.importedAt;
+  latestImportSequence = input.sequence;
+  importsByTargetKey.set(targetKey(input.payload.target), {
+    importedAt: input.importedAt,
+    payload: input.payload,
+    sequence: input.sequence,
+  });
+}
+
+export function __peekDesignExtensionImportForTests(input: {
+  environmentId: string;
+  threadId: string;
+}) {
+  const nextTargetKey = targetKey(input);
+  const latestImport = importsByTargetKey.get(nextTargetKey) ?? null;
+  const consumedSequence = consumedSequenceByTargetKey.get(nextTargetKey) ?? 0;
+  return latestImport && latestImport.sequence > consumedSequence ? latestImport : null;
+}
+
+export function __consumeDesignExtensionImportForTests(input: {
+  environmentId: string;
+  threadId: string;
+  sequence: number;
+}) {
+  const nextTargetKey = targetKey(input);
+  const latestTargetImport = importsByTargetKey.get(nextTargetKey);
+  const nextConsumedSequence = Math.max(
+    consumedSequenceByTargetKey.get(nextTargetKey) ?? 0,
+    Math.min(input.sequence, latestTargetImport?.sequence ?? input.sequence),
+  );
+  consumedSequenceByTargetKey.set(nextTargetKey, nextConsumedSequence);
+  return nextConsumedSequence;
+}
+
+function cleanupExpiredActiveTarget(nowMs: number) {
+  if (activeTargetRecord && activeTargetRecord.expiresAtMs <= nowMs) {
+    activeTargetRecord = null;
+  }
+}
+
+function currentActiveTarget() {
+  cleanupExpiredActiveTarget(Date.now());
+  return activeTargetRecord?.target ?? null;
+}
+
+function parseImportLookupRequest(request: HttpServerRequest.HttpServerRequest) {
+  const requestUrl = HttpServerRequest.toURL(request);
+  if (Option.isNone(requestUrl)) {
+    return null;
+  }
+  const environmentId = requestUrl.value.searchParams.get("environmentId")?.trim();
+  const threadId = requestUrl.value.searchParams.get("threadId")?.trim();
+  if (!environmentId || !threadId) {
+    return null;
+  }
+  return { environmentId, threadId };
 }
 
 function issueSessionToken() {
@@ -76,12 +176,18 @@ const requireLoopbackRequest = Effect.fn("requireLoopbackRequest")(function* () 
       status: 403,
     });
   }
+  if (!isAllowedDesignExtensionOrigin(request.headers["origin"])) {
+    return yield* new DesignExtensionHttpError({
+      message: "Chrome design extension endpoints require a loopback or chrome-extension origin.",
+      status: 403,
+    });
+  }
   return request;
 });
 
 const authenticateExtensionRequest = Effect.fn("authenticateExtensionRequest")(function* () {
   const request = yield* requireLoopbackRequest();
-  const token = parseBearerToken(request);
+  const token = parseDesignExtensionBearerToken(request);
   if (!token) {
     return yield* new DesignExtensionHttpError({
       message: "Extension bearer token required.",
@@ -125,7 +231,9 @@ export const designExtensionStateRouteLayer = HttpRouter.add(
     const serverConfig = yield* ServerConfig;
     const serverEnvironment = yield* ServerEnvironment;
     const descriptor = yield* serverEnvironment.getDescriptor;
+    const activeTarget = currentActiveTarget();
     const result = {
+      ...(activeTarget ? { activeTarget } : {}),
       cwd: serverConfig.cwd,
       environment: descriptor,
       ...(latestImportAt ? { latestImportAt } : {}),
@@ -139,19 +247,52 @@ export const designExtensionStateRouteLayer = HttpRouter.add(
   }).pipe(Effect.catchTag("DesignExtensionHttpError", respondToDesignExtensionHttpError)),
 );
 
+export const designExtensionTargetRouteLayer = HttpRouter.add(
+  "POST",
+  "/api/extension/target",
+  Effect.gen(function* () {
+    yield* requireLoopbackRequest();
+    const payload = yield* HttpServerRequest.schemaBodyJson(
+      ChromeDesignExtensionSetTargetRequest,
+    ).pipe(
+      Effect.mapError(
+        () =>
+          new DesignExtensionHttpError({
+            message: "Invalid extension target payload.",
+            status: 400,
+          }),
+      ),
+    );
+
+    activeTargetRecord = {
+      target: payload.target,
+      expiresAtMs: Date.now() + ACTIVE_TARGET_TTL_MS,
+    };
+    yield* Effect.logDebug("designExtension.target.updated", {
+      environmentId: payload.target.environmentId,
+      threadId: payload.target.threadId,
+    });
+    return HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 });
+  }).pipe(Effect.catchTag("DesignExtensionHttpError", respondToDesignExtensionHttpError)),
+);
+
 export const designExtensionLatestImportRouteLayer = HttpRouter.add(
   "GET",
   "/api/extension/imports/latest",
   Effect.gen(function* () {
-    yield* requireLoopbackRequest();
+    const request = yield* requireLoopbackRequest();
+    const lookup = parseImportLookupRequest(request);
+    if (!lookup) {
+      return yield* new DesignExtensionHttpError({
+        message: "environmentId and threadId are required for import lookup.",
+        status: 400,
+      });
+    }
+    const nextTargetKey = targetKey(lookup);
+    const latestImport = importsByTargetKey.get(nextTargetKey) ?? null;
+    const consumedSequence = consumedSequenceByTargetKey.get(nextTargetKey) ?? 0;
     const pendingImport =
-      latestImportPayload && latestImportAt && latestImportSequence > latestConsumedSequence
-        ? ({
-            importedAt: latestImportAt,
-            payload: latestImportPayload,
-            sequence: latestImportSequence,
-          } satisfies ChromeDesignExtensionImportedSelection)
-        : null;
+      latestImport && latestImport.sequence > consumedSequence ? latestImport : null;
     const result = {
       latestImportSequence,
       ...(pendingImport ? { pendingImport } : {}),
@@ -182,12 +323,20 @@ export const designExtensionConsumeImportRouteLayer = HttpRouter.add(
       ),
     );
 
-    latestConsumedSequence = Math.max(
-      latestConsumedSequence,
-      Math.min(payload.sequence, latestImportSequence),
+    const nextTargetKey = targetKey(payload.target);
+    const latestTargetImport = importsByTargetKey.get(nextTargetKey);
+    const nextConsumedSequence = Math.max(
+      consumedSequenceByTargetKey.get(nextTargetKey) ?? 0,
+      Math.min(payload.sequence, latestTargetImport?.sequence ?? payload.sequence),
     );
+    consumedSequenceByTargetKey.set(nextTargetKey, nextConsumedSequence);
+    yield* Effect.logDebug("designExtension.import.consumed", {
+      environmentId: payload.target.environmentId,
+      threadId: payload.target.threadId,
+      sequence: nextConsumedSequence,
+    });
     const result = {
-      consumedSequence: latestConsumedSequence,
+      consumedSequence: nextConsumedSequence,
     } satisfies ChromeDesignExtensionConsumeImportReceipt;
     return HttpServerResponse.jsonUnsafe(
       result satisfies ChromeDesignExtensionConsumeImportReceipt,
@@ -217,7 +366,17 @@ export const designExtensionSelectionRouteLayer = HttpRouter.add(
 
     latestImportSequence += 1;
     latestImportAt = nowIso();
-    latestImportPayload = payload;
+    importsByTargetKey.set(targetKey(payload.target), {
+      importedAt: latestImportAt,
+      payload,
+      sequence: latestImportSequence,
+    });
+    yield* Effect.logDebug("designExtension.import.received", {
+      environmentId: payload.target.environmentId,
+      threadId: payload.target.threadId,
+      sequence: latestImportSequence,
+      intent: payload.intent ?? "implement",
+    });
     const result = {
       importedAt: latestImportAt,
       sequence: latestImportSequence,

@@ -181,6 +181,7 @@ import {
   consumeChromeDesignImport,
   fetchPendingChromeDesignImport,
   importedSelectionMatches,
+  interactionModeForChromeDesignIntent,
 } from "~/lib/chromeDesignImports";
 
 const IMAGE_ONLY_BOOTSTRAP_PROMPT =
@@ -1590,6 +1591,58 @@ export default function ChatView(props: ChatViewProps) {
   );
 
   useEffect(() => {
+    if (!activeThread || !activeProject || typeof document === "undefined") {
+      return;
+    }
+
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const syncActiveTarget = async () => {
+      if (cancelled || document.visibilityState !== "visible") {
+        return;
+      }
+
+      try {
+        await fetch("/api/extension/target", {
+          body: JSON.stringify({
+            target: {
+              environmentId: activeThread.environmentId,
+              projectId: activeProject.id,
+              projectTitle: activeProject.name,
+              threadId: activeThread.id,
+              threadTitle: activeThread.title,
+              updatedAt: new Date().toISOString(),
+            },
+          }),
+          headers: {
+            "Content-Type": "application/json",
+          },
+          method: "POST",
+        });
+      } catch {
+        // Ignore heartbeat failures; extension target sync is best-effort.
+      }
+    };
+
+    const tick = () => {
+      void syncActiveTarget().finally(() => {
+        if (!cancelled) {
+          timer = window.setTimeout(tick, 2000);
+        }
+      });
+    };
+
+    tick();
+    return () => {
+      cancelled = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [activeProject, activeThread]);
+
+  useEffect(() => {
     latestImportedDesignSequenceRef.current = 0;
     setLatestImportedDesignSelection(null);
   }, [routeThreadKey]);
@@ -1609,7 +1662,10 @@ export default function ChatView(props: ChatViewProps) {
 
     const pollForBrowserImport = async () => {
       try {
-        const result = await fetchPendingChromeDesignImport();
+        const result = await fetchPendingChromeDesignImport({
+          environmentId,
+          threadId,
+        });
         if (cancelled || !result.pendingImport) {
           scheduleNextPoll();
           return;
@@ -1621,7 +1677,24 @@ export default function ChatView(props: ChatViewProps) {
           return;
         }
 
-        const scaffold = buildChromeDesignImportPrompt(pendingImport.payload);
+        const providerSkillNames = new Set(
+          (
+            providerStatuses.find((provider) => provider.provider === selectedProvider)?.skills ??
+            []
+          ).map((skill) => skill.name),
+        );
+        const skillPrefixes = [
+          providerSkillNames.has("frontend-design") ? "$frontend-design" : null,
+          pendingImport.payload.referenceUrl?.includes("figma.com") &&
+          providerSkillNames.has("figma")
+            ? "$figma"
+            : null,
+        ].filter((value): value is string => value !== null);
+        const scaffoldBody = buildChromeDesignImportPrompt(pendingImport.payload);
+        const scaffold =
+          skillPrefixes.length > 0
+            ? `${skillPrefixes.join("\n")}\n\n${scaffoldBody}`
+            : scaffoldBody;
         const currentPrompt = promptRef.current;
         const nextPrompt =
           currentPrompt.trim().length === 0
@@ -1631,6 +1704,10 @@ export default function ChatView(props: ChatViewProps) {
         promptRef.current = nextPrompt;
         latestImportedDesignSequenceRef.current = pendingImport.sequence;
         setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+        setComposerDraftInteractionMode(
+          composerDraftTarget,
+          interactionModeForChromeDesignIntent(pendingImport.payload.intent),
+        );
         setLatestImportedDesignSelection((current) =>
           importedSelectionMatches(current, pendingImport) ? current : pendingImport,
         );
@@ -1640,7 +1717,7 @@ export default function ChatView(props: ChatViewProps) {
           title: "Imported browser context",
           description: "Selection and visual tweaks were added to the composer draft.",
         });
-        await consumeChromeDesignImport(pendingImport.sequence);
+        await consumeChromeDesignImport(pendingImport.payload.target, pendingImport.sequence);
       } catch {
         // Ignore transient polling failures while browser import support stays best-effort.
       }
@@ -1655,7 +1732,17 @@ export default function ChatView(props: ChatViewProps) {
         window.clearTimeout(timer);
       }
     };
-  }, [applyImportedDesignPromptToComposer, composerDraftTarget, routeThreadKey, setComposerDraftPrompt]);
+  }, [
+    applyImportedDesignPromptToComposer,
+    composerDraftTarget,
+    environmentId,
+    providerStatuses,
+    routeThreadKey,
+    selectedProvider,
+    setComposerDraftInteractionMode,
+    setComposerDraftPrompt,
+    threadId,
+  ]);
 
   const setTerminalOpen = useCallback(
     (open: boolean) => {

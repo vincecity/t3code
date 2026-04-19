@@ -47,6 +47,8 @@ We are not accepting contributions yet.
 
 Observability guide: [docs/observability.md](./docs/observability.md)
 
+Chrome design mode guide: [docs/chrome-design-mode-usage.md](./docs/chrome-design-mode-usage.md)
+
 ## If you REALLY want to contribute still.... read this first
 
 Before local development, prepare the environment and install dependencies:
