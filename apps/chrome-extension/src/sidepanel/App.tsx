@@ -148,31 +148,30 @@ function ThemeToggle() {
   };
 
   return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
+    <button
       onClick={cycleTheme}
+      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       aria-label={theme === "system" ? `System (${resolvedTheme})` : theme}
     >
-      {resolvedTheme === "dark" ? <MoonIcon /> : <SunIcon />}
-    </Button>
+      {resolvedTheme === "dark" ? <MoonIcon className="size-4" /> : <SunIcon className="size-4" />}
+    </button>
   );
 }
 
-function Section({
+function CollapsibleSection({
+  id,
   title,
   children,
   action,
-  badge,
-  id,
   defaultExpanded = true,
+  badge,
 }: {
+  id: string;
   title: string;
   children: React.ReactNode;
   action?: React.ReactNode;
-  badge?: React.ReactNode;
-  id: string;
   defaultExpanded?: boolean;
+  badge?: React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(() => {
     const stored = readStoredCollapsed();
@@ -188,24 +187,22 @@ function Section({
   };
 
   return (
-    <div className="border-b last:border-b-0">
-      <div className="flex items-center justify-between px-3 py-2">
-        <Button
-          variant="ghost"
-          size="xs"
-          className="gap-1.5 px-1 -ml-1 font-semibold text-sm"
-          onClick={toggle}
-        >
+    <div className="border-b border-border/50 last:border-b-0">
+      <button
+        onClick={toggle}
+        className="flex w-full items-center justify-between px-3 py-2 hover:bg-muted/50 transition-colors"
+      >
+        <div className="flex items-center gap-2">
           {collapsed ? (
-            <ChevronRightIcon className="size-3.5" />
+            <ChevronRightIcon className="size-3.5 text-muted-foreground" />
           ) : (
-            <ChevronDownIcon className="size-3.5" />
+            <ChevronDownIcon className="size-3.5 text-muted-foreground" />
           )}
-          {title}
+          <span className="font-semibold text-sm">{title}</span>
           {badge}
-        </Button>
-        {!collapsed && action}
-      </div>
+        </div>
+        {!collapsed && action && <div onClick={(e) => e.stopPropagation()}>{action}</div>}
+      </button>
       {!collapsed && <div className="px-3 pb-3">{children}</div>}
     </div>
   );
@@ -517,6 +514,13 @@ export function App() {
     }
   };
 
+  const connectionBadge =
+    connectionState === "connected" ? (
+      <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
+    ) : connectionState === "error" ? (
+      <span className="inline-block h-1.5 w-1.5 rounded-full bg-red-500" />
+    ) : null;
+
   return (
     <div className="flex h-screen flex-col bg-background text-foreground overflow-hidden">
       {/* Header */}
@@ -527,7 +531,7 @@ export function App() {
           </div>
           <span className="font-semibold text-sm">T3 Design</span>
           {hasLocalChanges && (
-            <Badge variant="warning" size="sm">
+            <Badge variant="warning" className="h-4 px-1 text-[9px]">
               unsaved
             </Badge>
           )}
@@ -540,30 +544,24 @@ export function App() {
       {/* Scrollable Content */}
       <div className="flex-1 overflow-y-auto">
         {/* Connection Section */}
-        <Section
+        <CollapsibleSection
           id="connection"
           title="Connection"
-          badge={
-            connectionState === "connected" ? (
-              <Badge variant="success" size="sm" className="ml-1">
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-current" />
-              </Badge>
-            ) : connectionState === "error" ? (
-              <Badge variant="error" size="sm" className="ml-1">
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-current" />
-              </Badge>
-            ) : null
-          }
+          badge={connectionBadge}
           action={
-            connectionState !== "connected" ? (
+            connectionState !== "connected" && (
               <Button
-                size="xs"
-                onClick={() => void connectToServer()}
+                size="sm"
+                className="h-5 px-2 text-[10px]"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void connectToServer();
+                }}
                 disabled={connectionState === "connecting"}
               >
                 {connectionState === "connecting" ? "..." : "Connect"}
               </Button>
-            ) : undefined
+            )
           }
         >
           <div className="space-y-2">
@@ -578,22 +576,20 @@ export function App() {
                 </div>
                 <div className="flex items-center gap-1">
                   {serverState?.activeTarget && (
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
+                    <button
                       onClick={openLinkedThread}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                       title="Open thread"
                     >
                       <LinkIcon className="size-3.5" />
-                    </Button>
+                    </button>
                   )}
-                  <Button
-                    variant="ghost"
-                    size="xs"
+                  <button
                     onClick={() => setShowServerUrl(!showServerUrl)}
+                    className="text-muted-foreground text-xs hover:text-foreground"
                   >
                     {showServerUrl ? "hide" : "edit"}
-                  </Button>
+                  </button>
                 </div>
               </div>
             ) : null}
@@ -609,7 +605,8 @@ export function App() {
                 />
                 {connectionState !== "connected" && (
                   <Button
-                    size="xs"
+                    size="sm"
+                    className="h-6 px-2 text-xs"
                     onClick={() => void connectToServer()}
                     disabled={connectionState === "connecting"}
                   >
@@ -620,50 +617,50 @@ export function App() {
             )}
 
             {connectionError && (
-              <Badge variant="error" className="w-full justify-start gap-1.5">
-                {connectionError}
-              </Badge>
+              <p className="text-destructive-foreground text-xs">{connectionError}</p>
             )}
           </div>
-        </Section>
+        </CollapsibleSection>
 
         {/* Selection Section */}
-        <Section
+        <CollapsibleSection
           id="selection"
           title="Selection"
           badge={
             selection ? (
-              <Badge variant="outline" size="sm" className="ml-1">
+              <span className="text-[10px] text-muted-foreground">
                 {selection.selectedElement.tagName.toLowerCase()}
-              </Badge>
-            ) : undefined
+              </span>
+            ) : null
           }
           action={
-            <div className="flex items-center gap-0.5">
-              <Button
-                variant={selectMode ? "secondary" : "ghost"}
-                size="icon-xs"
+            <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+              <button
                 onClick={() => void toggleSelectMode()}
+                className={cn(
+                  "inline-flex h-5 w-5 items-center justify-center rounded transition-colors",
+                  selectMode
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
                 title={selectMode ? "Stop" : "Select"}
               >
                 <MousePointerClickIcon className="size-3" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-xs"
+              </button>
+              <button
                 onClick={() => void clearPatch()}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 title="Reset"
               >
                 <RefreshCwIcon className="size-3" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-xs"
+              </button>
+              <button
                 onClick={() => void clearPageSession()}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 title="Clear"
               >
                 <Trash2Icon className="size-3" />
-              </Button>
+              </button>
             </div>
           }
         >
@@ -671,17 +668,17 @@ export function App() {
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-1">
                 {selection.selectedElement.id && (
-                  <Badge variant="secondary" size="sm">
+                  <Badge variant="secondary" className="h-4 px-1 text-[9px]">
                     #{selection.selectedElement.id}
                   </Badge>
                 )}
                 {selection.stale && (
-                  <Badge variant="warning" size="sm">
+                  <Badge variant="warning" className="h-4 px-1 text-[9px]">
                     stale
                   </Badge>
                 )}
                 {sendReceipt && (
-                  <Badge variant="info" size="sm">
+                  <Badge variant="info" className="h-4 px-1 text-[9px]">
                     {buildReceiptLabel(sendReceipt)}
                   </Badge>
                 )}
@@ -704,15 +701,13 @@ export function App() {
               <span className="text-xs">Select an element</span>
             </div>
           )}
-        </Section>
+        </CollapsibleSection>
 
         {/* Layout Section */}
-        <Section
+        <CollapsibleSection
           id="layout"
           title="Layout"
-          badge={
-            hasActivePatch ? <Badge variant="success" size="sm" className="ml-1" /> : undefined
-          }
+          badge={hasActivePatch ? <span className="text-[10px] text-primary">●</span> : null}
         >
           <div className="space-y-1.5">
             <FieldGroup>
@@ -785,10 +780,10 @@ export function App() {
               />
             </FieldRow>
           </div>
-        </Section>
+        </CollapsibleSection>
 
         {/* Typography Section */}
-        <Section id="typography" title="Typography">
+        <CollapsibleSection id="typography" title="Typography">
           <div className="space-y-1.5">
             <FieldGroup>
               <FieldRow label="Size">
@@ -814,10 +809,10 @@ export function App() {
               />
             </FieldRow>
           </div>
-        </Section>
+        </CollapsibleSection>
 
         {/* Colors Section */}
-        <Section id="colors" title="Colors">
+        <CollapsibleSection id="colors" title="Colors">
           <div className="space-y-1.5">
             <FieldRow label="Text">
               <MiniInput
@@ -834,28 +829,32 @@ export function App() {
               />
             </FieldRow>
           </div>
-        </Section>
+        </CollapsibleSection>
 
         {/* Prompt Section */}
-        <Section
+        <CollapsibleSection
           id="prompt"
           title="Prompt"
-          badge={prompt ? <Badge variant="success" size="sm" className="ml-1" /> : undefined}
+          badge={prompt ? <span className="text-[10px] text-primary">●</span> : null}
         >
           <div className="space-y-2">
             <div className="flex flex-wrap gap-1">
               {(["implement", "refine", "variants", "match-reference"] as const).map((i) => (
-                <Button
+                <button
                   key={i}
-                  variant={intent === i ? "secondary" : "outline"}
-                  size="xs"
                   onClick={() => applyIntentShortcut(i)}
+                  className={cn(
+                    "h-5 rounded px-1.5 text-[10px] font-medium transition-colors",
+                    intent === i
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+                  )}
                 >
                   {i === "implement" && "Tweak"}
                   {i === "refine" && "Refine"}
                   {i === "variants" && "Variants"}
                   {i === "match-reference" && "Match"}
-                </Button>
+                </button>
               ))}
             </div>
             <Textarea
@@ -877,11 +876,11 @@ export function App() {
               disabled={sendState === "sending" || !selection}
               onClick={() => void sendSelectionToT3()}
             >
-              <SendHorizonalIcon className="size-3.5" />
-              {sendState === "sending" ? "Sending..." : "Send to T3"}
+              <SendHorizonalIcon className="mr-1 size-3" />
+              {sendState === "sending" ? "..." : "Send"}
             </Button>
           </div>
-        </Section>
+        </CollapsibleSection>
       </div>
     </div>
   );
