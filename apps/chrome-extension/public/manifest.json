@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "T3 Chrome Design Mode",
+  "description": "Select localhost UI elements, tweak them live, and send structured design intent back to T3 Code.",
+  "version": "0.0.1",
+  "permissions": ["activeTab", "sidePanel", "storage", "tabs"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "T3 Design Mode"
+  }
+}

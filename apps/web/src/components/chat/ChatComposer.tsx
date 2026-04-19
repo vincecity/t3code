@@ -1,5 +1,6 @@
 import type {
   ApprovalRequestId,
+  ChromeDesignExtensionImportedSelection,
   EnvironmentId,
   ModelSelection,
   ProjectEntry,
@@ -79,7 +80,9 @@ import {
 import { ContextWindowMeter } from "./ContextWindowMeter";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { basenameOfPath } from "../../vscode-icons";
+import { summarizeChromeDesignImport } from "~/lib/chromeDesignImports";
 import { cn, randomUUID } from "~/lib/utils";
+import { Badge } from "../ui/badge";
 import { Separator } from "../ui/separator";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -455,6 +458,7 @@ export interface ChatComposerProps {
   focusComposer: () => void;
   scheduleComposerFocus: () => void;
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
+  importedDesignSelection: ChromeDesignExtensionImportedSelection | null;
   onExpandImage: (preview: ExpandedImagePreview) => void;
 }
 
@@ -527,6 +531,7 @@ export const ChatComposer = memo(
       focusComposer,
       scheduleComposerFocus,
       setThreadError,
+      importedDesignSelection,
       onExpandImage,
     } = props;
 
@@ -807,9 +812,13 @@ export const ChatComposer = memo(
 
     const isComposerApprovalState = activePendingApproval !== null;
     const activePendingUserInput = pendingUserInputs[0] ?? null;
+    const importedDesignSummary = importedDesignSelection
+      ? summarizeChromeDesignImport(importedDesignSelection.payload)
+      : null;
     const hasComposerHeader =
       isComposerApprovalState ||
       pendingUserInputs.length > 0 ||
+      importedDesignSelection !== null ||
       (showPlanFollowUpPrompt && activeProposedPlan !== null);
 
     const composerFooterHasWideActions = showPlanFollowUpPrompt || activePendingProgress !== null;
@@ -1730,6 +1739,30 @@ export const ChatComposer = memo(
                   key={activeProposedPlan.id}
                   planTitle={proposedPlanTitle(activeProposedPlan.planMarkdown) ?? null}
                 />
+              </div>
+            ) : importedDesignSelection && importedDesignSummary ? (
+              <div className="rounded-t-[19px] border-b border-border/65 bg-muted/20">
+                <div className="grid gap-2 px-3 py-2.5 sm:px-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline">Browser context imported</Badge>
+                    <Badge variant="secondary">
+                      {importedDesignSelection.payload.selectedElement.tagName}
+                    </Badge>
+                    {importedDesignSelection.payload.selectedElement.role ? (
+                      <Badge variant="outline">
+                        {importedDesignSelection.payload.selectedElement.role}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-muted-foreground text-sm leading-5">
+                    {importedDesignSummary.description}
+                  </p>
+                  {importedDesignSummary.patchEntries.length > 0 ? (
+                    <p className="text-muted-foreground text-xs leading-5">
+                      Patch: {importedDesignSummary.patchEntries.join(" | ")}
+                    </p>
+                  ) : null}
+                </div>
               </div>
             ) : null}
 

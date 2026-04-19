@@ -1,5 +1,6 @@
 import {
   type ApprovalRequestId,
+  type ChromeDesignExtensionImportedSelection,
   DEFAULT_MODEL_BY_PROVIDER,
   type ClaudeAgentEffort,
   type EnvironmentId,
@@ -175,6 +176,12 @@ import {
 import { sanitizeThreadErrorMessage } from "~/rpc/transportError";
 import { retainThreadDetailSubscription } from "../environments/runtime/service";
 import { RightPanelSheet } from "./RightPanelSheet";
+import {
+  buildChromeDesignImportPrompt,
+  consumeChromeDesignImport,
+  fetchPendingChromeDesignImport,
+  importedSelectionMatches,
+} from "~/lib/chromeDesignImports";
 
 const IMAGE_ONLY_BOOTSTRAP_PROMPT =
   "[User attached one or more images without additional text. Respond using the conversation context and the attached image(s).]";
@@ -667,6 +674,9 @@ export default function ChatView(props: ChatViewProps) {
   const [optimisticUserMessages, setOptimisticUserMessages] = useState<ChatMessage[]>([]);
   const optimisticUserMessagesRef = useRef(optimisticUserMessages);
   optimisticUserMessagesRef.current = optimisticUserMessages;
+  const [latestImportedDesignSelection, setLatestImportedDesignSelection] =
+    useState<ChromeDesignExtensionImportedSelection | null>(null);
+  const latestImportedDesignSequenceRef = useRef(0);
   const [localDraftErrorsByDraftId, setLocalDraftErrorsByDraftId] = useState<
     Record<string, string | null>
   >({});
@@ -705,6 +715,7 @@ export default function ChatView(props: ChatViewProps) {
     {},
     LastInvokedScriptByProjectSchema,
   );
+
   const legendListRef = useRef<LegendListRef | null>(null);
   const isAtEndRef = useRef(true);
   const attachmentPreviewHandoffByMessageIdRef = useRef<Record<string, string[]>>({});
@@ -1566,6 +1577,86 @@ export default function ChatView(props: ChatViewProps) {
   const addTerminalContextToDraft = useCallback((selection: TerminalContextSelection) => {
     composerRef.current?.addTerminalContext(selection);
   }, []);
+  const applyImportedDesignPromptToComposer = useCallback(
+    (nextPrompt: string) => {
+      composerRef.current?.resetCursorState({
+        prompt: nextPrompt,
+        cursor: nextPrompt.length,
+        detectTrigger: false,
+      });
+      scheduleComposerFocus();
+    },
+    [composerRef, scheduleComposerFocus],
+  );
+
+  useEffect(() => {
+    latestImportedDesignSequenceRef.current = 0;
+    setLatestImportedDesignSelection(null);
+  }, [routeThreadKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const scheduleNextPoll = () => {
+      if (cancelled) {
+        return;
+      }
+      timer = window.setTimeout(() => {
+        void pollForBrowserImport();
+      }, 1500);
+    };
+
+    const pollForBrowserImport = async () => {
+      try {
+        const result = await fetchPendingChromeDesignImport();
+        if (cancelled || !result.pendingImport) {
+          scheduleNextPoll();
+          return;
+        }
+
+        const pendingImport = result.pendingImport;
+        if (pendingImport.sequence <= latestImportedDesignSequenceRef.current) {
+          scheduleNextPoll();
+          return;
+        }
+
+        const scaffold = buildChromeDesignImportPrompt(pendingImport.payload);
+        const currentPrompt = promptRef.current;
+        const nextPrompt =
+          currentPrompt.trim().length === 0
+            ? scaffold
+            : `${currentPrompt.trimEnd()}\n\n${scaffold}`;
+
+        promptRef.current = nextPrompt;
+        latestImportedDesignSequenceRef.current = pendingImport.sequence;
+        setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+        setLatestImportedDesignSelection((current) =>
+          importedSelectionMatches(current, pendingImport) ? current : pendingImport,
+        );
+        applyImportedDesignPromptToComposer(nextPrompt);
+        toastManager.add({
+          type: "info",
+          title: "Imported browser context",
+          description: "Selection and visual tweaks were added to the composer draft.",
+        });
+        await consumeChromeDesignImport(pendingImport.sequence);
+      } catch {
+        // Ignore transient polling failures while browser import support stays best-effort.
+      }
+
+      scheduleNextPoll();
+    };
+
+    void pollForBrowserImport();
+    return () => {
+      cancelled = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [applyImportedDesignPromptToComposer, composerDraftTarget, routeThreadKey, setComposerDraftPrompt]);
+
   const setTerminalOpen = useCallback(
     (open: boolean) => {
       if (!activeThreadRef) return;
@@ -2402,6 +2493,7 @@ export default function ChatView(props: ChatViewProps) {
       });
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
+      setLatestImportedDesignSelection(null);
       composerRef.current?.resetCursorState();
       await onSubmitPlanFollowUp({
         text: followUp.text,
@@ -2417,6 +2509,7 @@ export default function ChatView(props: ChatViewProps) {
       handleInteractionModeChange(standaloneSlashCommand);
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
+      setLatestImportedDesignSelection(null);
       composerRef.current?.resetCursorState();
       return;
     }
@@ -2520,6 +2613,7 @@ export default function ChatView(props: ChatViewProps) {
     }
     promptRef.current = "";
     clearComposerDraftContent(composerDraftTarget);
+    setLatestImportedDesignSelection(null);
     composerRef.current?.resetCursorState();
 
     let turnStartSucceeded = false;
@@ -3375,6 +3469,7 @@ export default function ChatView(props: ChatViewProps) {
               focusComposer={focusComposer}
               scheduleComposerFocus={scheduleComposerFocus}
               setThreadError={setThreadError}
+              importedDesignSelection={latestImportedDesignSelection}
               onExpandImage={onExpandTimelineImage}
             />
           </div>

@@ -77,6 +77,13 @@ import {
   orchestrationSnapshotRouteLayer,
 } from "./orchestration/http.ts";
 import { NetService } from "@t3tools/shared/Net";
+import {
+  designExtensionConsumeImportRouteLayer,
+  designExtensionLatestImportRouteLayer,
+  designExtensionSelectionRouteLayer,
+  designExtensionSessionRouteLayer,
+  designExtensionStateRouteLayer,
+} from "./designExtension/http.ts";
 
 const PtyAdapterLive = Layer.unwrap(
   Effect.gen(function* () {
@@ -263,6 +270,11 @@ export const makeRoutesLayer = Layer.mergeAll(
   authSessionRouteLayer,
   authWebSocketTokenRouteLayer,
   attachmentsRouteLayer,
+  designExtensionConsumeImportRouteLayer,
+  designExtensionLatestImportRouteLayer,
+  designExtensionSelectionRouteLayer,
+  designExtensionSessionRouteLayer,
+  designExtensionStateRouteLayer,
   orchestrationDispatchRouteLayer,
   orchestrationSnapshotRouteLayer,
   otlpTracesProxyRouteLayer,

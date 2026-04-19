@@ -1,0 +1,25 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "erasableSyntaxOnly": false,
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"],
+    "paths": {
+      "~/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "src",
+    "vite.config.ts",
+    "../web/src/components/ui/badge.tsx",
+    "../web/src/components/ui/button.tsx",
+    "../web/src/components/ui/card.tsx",
+    "../web/src/components/ui/input.tsx",
+    "../web/src/components/ui/label.tsx",
+    "../web/src/components/ui/textarea.tsx"
+  ]
+}
