@@ -24,11 +24,6 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Badge } from "../../../web/src/components/ui/badge.tsx";
 import { Button } from "../../../web/src/components/ui/button.tsx";
-import {
-  Collapsible,
-  CollapsiblePanel,
-  CollapsibleTrigger,
-} from "../../../web/src/components/ui/collapsible.tsx";
 import { Input } from "../../../web/src/components/ui/input.tsx";
 import { Label } from "../../../web/src/components/ui/label.tsx";
 import {
@@ -38,7 +33,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../../web/src/components/ui/select.tsx";
-import { Separator } from "../../../web/src/components/ui/separator.tsx";
 import { Textarea } from "../../../web/src/components/ui/textarea.tsx";
 import { useTheme } from "../hooks/useTheme.ts";
 import type { BrowserSelectionSnapshot, ExtensionRuntimeMessage } from "../shared/messages.ts";
@@ -194,41 +188,26 @@ function Section({
   };
 
   return (
-    <Collapsible
-      open={!collapsed}
-      onOpenChange={(open) => {
-        setCollapsed(!open);
-        const stored = readStoredCollapsed();
-        stored[id] = !open;
-        writeStoredCollapsed(stored);
-      }}
-    >
-      <div className="border-b last:border-b-0">
-        <div className="flex items-center justify-between px-3 py-2">
-          <CollapsibleTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="xs"
-                className="gap-1.5 px-1 -ml-1 font-semibold text-sm"
-              />
-            }
-          >
-            {collapsed ? (
-              <ChevronRightIcon className="size-3.5" />
-            ) : (
-              <ChevronDownIcon className="size-3.5" />
-            )}
-            {title}
-            {badge}
-          </CollapsibleTrigger>
-          {!collapsed && action}
-        </div>
-        <CollapsiblePanel>
-          <div className="px-3 pb-3">{children}</div>
-        </CollapsiblePanel>
+    <div className="border-b last:border-b-0">
+      <div className="flex items-center justify-between px-3 py-2">
+        <Button
+          variant="ghost"
+          size="xs"
+          className="gap-1.5 px-1 -ml-1 font-semibold text-sm"
+          onClick={toggle}
+        >
+          {collapsed ? (
+            <ChevronRightIcon className="size-3.5" />
+          ) : (
+            <ChevronDownIcon className="size-3.5" />
+          )}
+          {title}
+          {badge}
+        </Button>
+        {!collapsed && action}
       </div>
-    </Collapsible>
+      {!collapsed && <div className="px-3 pb-3">{children}</div>}
+    </div>
   );
 }
 
@@ -648,8 +627,6 @@ export function App() {
           </div>
         </Section>
 
-        <Separator />
-
         {/* Selection Section */}
         <Section
           id="selection"
@@ -728,8 +705,6 @@ export function App() {
             </div>
           )}
         </Section>
-
-        <Separator />
 
         {/* Layout Section */}
         <Section
@@ -812,8 +787,6 @@ export function App() {
           </div>
         </Section>
 
-        <Separator />
-
         {/* Typography Section */}
         <Section id="typography" title="Typography">
           <div className="space-y-1.5">
@@ -843,8 +816,6 @@ export function App() {
           </div>
         </Section>
 
-        <Separator />
-
         {/* Colors Section */}
         <Section id="colors" title="Colors">
           <div className="space-y-1.5">
@@ -864,8 +835,6 @@ export function App() {
             </FieldRow>
           </div>
         </Section>
-
-        <Separator />
 
         {/* Prompt Section */}
         <Section

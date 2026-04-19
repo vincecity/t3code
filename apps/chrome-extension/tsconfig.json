@@ -18,11 +18,9 @@
     "../web/src/components/ui/badge.tsx",
     "../web/src/components/ui/button.tsx",
     "../web/src/components/ui/card.tsx",
-    "../web/src/components/ui/collapsible.tsx",
     "../web/src/components/ui/input.tsx",
     "../web/src/components/ui/label.tsx",
     "../web/src/components/ui/select.tsx",
-    "../web/src/components/ui/separator.tsx",
     "../web/src/components/ui/textarea.tsx"
   ]
 }
