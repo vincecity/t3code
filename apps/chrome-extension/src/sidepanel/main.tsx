@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 
-import "../../../web/src/index.css";
+import "./sidepanel.css";
 
 import { App } from "./App.tsx";
 
