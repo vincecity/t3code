@@ -255,6 +255,7 @@ function MiniInput({
       value={value}
       onChange={(e) => onChange(e.currentTarget.value)}
       placeholder={placeholder}
+      className="text-sm"
     />
   );
 }
@@ -273,12 +274,17 @@ function MiniSelect<T extends string>({
       value={value || "__empty__"}
       onValueChange={(v) => onChange(v === "__empty__" ? ("" as T) : (v as T))}
     >
-      <SelectTrigger size="sm">
+      <SelectTrigger size="sm" className="text-sm">
         <SelectValue>{options.find((o) => o.value === value)?.label || "—"}</SelectValue>
       </SelectTrigger>
       <SelectPopup>
         {options.map((opt) => (
-          <SelectItem key={opt.value} value={opt.value || "__empty__"} hideIndicator>
+          <SelectItem
+            key={opt.value}
+            value={opt.value || "__empty__"}
+            hideIndicator
+            className="text-sm"
+          >
             {opt.label}
           </SelectItem>
         ))}
@@ -555,6 +561,7 @@ export function App() {
             connectionState !== "connected" ? (
               <Button
                 size="sm"
+                className="text-sm"
                 onClick={() => void connectToServer()}
                 disabled={connectionState === "connecting"}
               >
@@ -587,6 +594,7 @@ export function App() {
                   <Button
                     variant="ghost"
                     size="sm"
+                    className="text-sm"
                     onClick={() => setShowServerUrl(!showServerUrl)}
                   >
                     {showServerUrl ? "Hide" : "Edit"}
@@ -600,6 +608,7 @@ export function App() {
                 <Input
                   nativeInput
                   size="sm"
+                  className="text-sm"
                   value={serverUrl}
                   onChange={(e) => setServerUrl(e.currentTarget.value)}
                   placeholder="localhost:3773"
@@ -607,6 +616,7 @@ export function App() {
                 {connectionState !== "connected" && (
                   <Button
                     size="sm"
+                    className="text-sm"
                     onClick={() => void connectToServer()}
                     disabled={connectionState === "connecting"}
                   >
@@ -846,6 +856,7 @@ export function App() {
                   key={i}
                   variant="outline"
                   size="sm"
+                  className="text-sm"
                   pressed={intent === i}
                   onPressedChange={() => applyIntentShortcut(i)}
                 >
@@ -855,19 +866,21 @@ export function App() {
             </div>
             <Textarea
               size="sm"
+              className="text-sm"
               value={prompt}
-              onChange={(e) => setPrompt(e.currentTarget.value)}
+              onChange={(e) => setPrompt(e.target.value)}
               placeholder="Design note..."
             />
             <Input
               nativeInput
               size="sm"
+              className="text-sm"
               value={referenceUrl}
               onChange={(e) => setReferenceUrl(e.currentTarget.value)}
               placeholder="Reference URL"
             />
             <Button
-              className="w-full"
+              className="w-full text-sm"
               size="sm"
               disabled={sendState === "sending" || !selection}
               onClick={() => void sendSelectionToT3()}
