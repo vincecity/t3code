@@ -273,7 +273,7 @@ function MiniSelect<T extends string>({
       value={value || "__empty__"}
       onValueChange={(v) => onChange(v === "__empty__" ? ("" as T) : (v as T))}
     >
-      <SelectTrigger size="xs">
+      <SelectTrigger size="sm">
         <SelectValue>{options.find((o) => o.value === value)?.label || "—"}</SelectValue>
       </SelectTrigger>
       <SelectPopup>
@@ -554,7 +554,7 @@ export function App() {
           action={
             connectionState !== "connected" ? (
               <Button
-                size="xs"
+                size="sm"
                 onClick={() => void connectToServer()}
                 disabled={connectionState === "connecting"}
               >
@@ -577,7 +577,7 @@ export function App() {
                   {serverState?.activeTarget && (
                     <Button
                       variant="ghost"
-                      size="icon-xs"
+                      size="icon-sm"
                       onClick={openLinkedThread}
                       title="Open thread"
                     >
@@ -586,7 +586,7 @@ export function App() {
                   )}
                   <Button
                     variant="ghost"
-                    size="xs"
+                    size="sm"
                     onClick={() => setShowServerUrl(!showServerUrl)}
                   >
                     {showServerUrl ? "Hide" : "Edit"}
@@ -606,7 +606,7 @@ export function App() {
                 />
                 {connectionState !== "connected" && (
                   <Button
-                    size="xs"
+                    size="sm"
                     onClick={() => void connectToServer()}
                     disabled={connectionState === "connecting"}
                   >
@@ -639,7 +639,7 @@ export function App() {
             <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
               <Button
                 variant={selectMode ? "default" : "ghost"}
-                size="icon-xs"
+                size="icon-sm"
                 onClick={() => void toggleSelectMode()}
                 title={selectMode ? "Stop" : "Select"}
               >
@@ -647,7 +647,7 @@ export function App() {
               </Button>
               <Button
                 variant="ghost"
-                size="icon-xs"
+                size="icon-sm"
                 onClick={() => void clearPatch()}
                 title="Reset"
               >
@@ -655,7 +655,7 @@ export function App() {
               </Button>
               <Button
                 variant="ghost"
-                size="icon-xs"
+                size="icon-sm"
                 onClick={() => void clearPageSession()}
                 title="Clear"
               >
@@ -845,7 +845,7 @@ export function App() {
                 <Toggle
                   key={i}
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   pressed={intent === i}
                   onPressedChange={() => applyIntentShortcut(i)}
                 >
