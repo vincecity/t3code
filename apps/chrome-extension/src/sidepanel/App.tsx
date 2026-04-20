@@ -4,6 +4,7 @@ import type {
   ChromeDesignExtensionSelectionReceipt,
   ChromeDesignExtensionSessionBootstrapResult,
   ChromeDesignExtensionState,
+  ChromeDesignExtensionThreadSummary,
   ChromeDesignExtensionThreadTarget,
   ChromeDesignExtensionVisualPatch,
 } from "@t3tools/contracts";
@@ -20,7 +21,7 @@ import {
   SunIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Badge } from "../../../web/src/components/ui/badge.tsx";
 import { Button } from "../../../web/src/components/ui/button.tsx";
@@ -104,6 +105,23 @@ function trimPatch(patch: ChromeDesignExtensionVisualPatch): ChromeDesignExtensi
   return nextPatch;
 }
 
+function patchFromComputedStyle(
+  computedStyle: BrowserSelectionSnapshot["selectedElement"]["computedStyle"] | undefined,
+): ChromeDesignExtensionVisualPatch {
+  return {
+    ...createEmptyPatch(),
+    ...computedStyle,
+  };
+}
+
+function compareIsoDateDesc(left: string, right: string) {
+  return right.localeCompare(left);
+}
+
+function sortThreadsByRecent<T extends { updatedAt: string }>(threads: readonly T[]) {
+  return threads.toSorted((left, right) => compareIsoDateDesc(left.updatedAt, right.updatedAt));
+}
+
 function buildReceiptLabel(receipt: ChromeDesignExtensionSelectionReceipt | null) {
   if (!receipt) return null;
   return `#${receipt.sequence}`;
@@ -178,14 +196,12 @@ function Section({
   children,
   action,
   badge,
-  defaultExpanded = true,
 }: {
   id: string;
   title: string;
   children: React.ReactNode;
   action?: React.ReactNode;
   badge?: React.ReactNode;
-  defaultExpanded?: boolean;
 }) {
   const [open, setOpen] = useState(() => {
     const stored = readStoredCollapsed();
@@ -311,7 +327,57 @@ export function App() {
   );
   const [patch, setPatch] = useState<ChromeDesignExtensionVisualPatch>(createEmptyPatch);
   const [lastSentFingerprint, setLastSentFingerprint] = useState<string | null>(null);
+  const [lastHydratedSelectionKey, setLastHydratedSelectionKey] = useState<string | null>(null);
+  const [hasAttemptedAutoTarget, setHasAttemptedAutoTarget] = useState(false);
   const [showServerUrl, setShowServerUrl] = useState(false);
+
+  const selectionKey = useMemo(
+    () =>
+      selection
+        ? selectionFingerprintForImport({
+            pageUrl: selection.pageUrl,
+            selectedElement: selection.selectedElement,
+          })
+        : null,
+    [selection],
+  );
+
+  const sortedThreads = useMemo(
+    () => sortThreadsByRecent(serverState?.threads ?? []),
+    [serverState?.threads],
+  );
+
+  const projectOptions = useMemo(() => {
+    const projects = serverState?.projects ?? [];
+    return [...projects]
+      .map((project) => {
+        const threads = sortedThreads.filter((thread) => thread.projectId === project.projectId);
+        const latestUpdatedAt = threads[0]?.updatedAt ?? "";
+        return {
+          label: threads.length > 0 ? `${project.title} (${threads.length})` : project.title,
+          latestUpdatedAt,
+          value: project.projectId,
+        } satisfies { label: string; latestUpdatedAt: string; value: string };
+      })
+      .toSorted((left, right) => {
+        if (left.latestUpdatedAt && right.latestUpdatedAt) {
+          return compareIsoDateDesc(left.latestUpdatedAt, right.latestUpdatedAt);
+        }
+        if (left.latestUpdatedAt) return -1;
+        if (right.latestUpdatedAt) return 1;
+        return left.label.localeCompare(right.label);
+      });
+  }, [serverState?.projects, sortedThreads]);
+
+  const selectedProjectId = serverState?.activeTarget?.projectId ?? projectOptions[0]?.value ?? "";
+
+  const availableThreads = useMemo(
+    () =>
+      selectedProjectId
+        ? sortedThreads.filter((thread) => thread.projectId === selectedProjectId)
+        : sortedThreads,
+    [selectedProjectId, sortedThreads],
+  );
 
   useEffect(() => {
     window.localStorage.setItem(STORAGE_SERVER_URL_KEY, serverUrl);
@@ -363,6 +429,15 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!selectionKey || selectionKey === lastHydratedSelectionKey) {
+      return;
+    }
+    setPatch(patchFromComputedStyle(selection?.selectedElement.computedStyle));
+    setLastHydratedSelectionKey(selectionKey);
+    setSendState("idle");
+  }, [lastHydratedSelectionKey, selection?.selectedElement.computedStyle, selectionKey]);
+
+  useEffect(() => {
     if (!selection) return;
     void sendMessageToActiveTab({ type: "design-extension/apply-patch", patch: trimPatch(patch) });
   }, [patch, selection]);
@@ -379,14 +454,9 @@ export function App() {
         patch: trimPatch(patch),
         prompt,
         referenceUrl,
-        selectionKey: selection
-          ? selectionFingerprintForImport({
-              pageUrl: selection.pageUrl,
-              selectedElement: selection.selectedElement,
-            })
-          : null,
+        selectionKey,
       }),
-    [intent, patch, prompt, referenceUrl, selection],
+    [intent, patch, prompt, referenceUrl, selectionKey],
   );
 
   const hasLocalChanges = useMemo(() => {
@@ -400,7 +470,7 @@ export function App() {
 
   const hasActivePatch = useMemo(() => Object.keys(trimPatch(patch)).length > 0, [patch]);
 
-  const connectToServer = async () => {
+  const connectToServer = useCallback(async () => {
     setConnectionState("connecting");
     setConnectionError(null);
     try {
@@ -419,7 +489,83 @@ export function App() {
       setConnectionState("error");
       setConnectionError(formatConnectionError(error, serverUrl));
     }
-  };
+  }, [serverUrl]);
+
+  const setActiveTarget = useCallback(
+    async (target: ChromeDesignExtensionThreadTarget) => {
+      try {
+        await fetchJson<{ ok: true }>(new URL("/api/extension/target", serverUrl).toString(), {
+          body: JSON.stringify({ target }),
+          headers: {
+            "Content-Type": "application/json",
+          },
+          method: "POST",
+        });
+        setServerState((current) => (current ? { ...current, activeTarget: target } : current));
+        setConnectionError(null);
+      } catch (error) {
+        setConnectionError(error instanceof Error ? error.message : "Could not update target");
+      }
+    },
+    [serverUrl],
+  );
+
+  const selectThread = useCallback(
+    async (threadId: string) => {
+      if (!serverState || !threadId) {
+        return;
+      }
+
+      const thread = serverState.threads.find((candidate) => candidate.threadId === threadId);
+      if (!thread) {
+        return;
+      }
+
+      const project = serverState.projects.find(
+        (candidate) => candidate.projectId === thread.projectId,
+      );
+      if (!project) {
+        return;
+      }
+
+      await setActiveTarget({
+        environmentId: serverState.environment.environmentId,
+        projectId: project.projectId,
+        projectTitle: project.title,
+        threadId: thread.threadId,
+        threadTitle: thread.title,
+        updatedAt: thread.updatedAt,
+      });
+    },
+    [serverState, setActiveTarget],
+  );
+
+  useEffect(() => {
+    if (connectionState !== "idle" || session) {
+      return;
+    }
+
+    void connectToServer();
+  }, [connectToServer, connectionState, session]);
+
+  useEffect(() => {
+    if (!serverState) {
+      setHasAttemptedAutoTarget(false);
+      return;
+    }
+    if (serverState.activeTarget || hasAttemptedAutoTarget) {
+      return;
+    }
+
+    const mostRecentThread = sortThreadsByRecent(serverState.threads)[0];
+    if (!mostRecentThread) {
+      setHasAttemptedAutoTarget(true);
+      return;
+    }
+
+    setHasAttemptedAutoTarget(true);
+    void selectThread(mostRecentThread.threadId);
+  }, [hasAttemptedAutoTarget, selectThread, serverState]);
 
   const toggleSelectMode = async () => {
     const nextMode = !selectMode;
@@ -462,6 +608,7 @@ export function App() {
 
   const clearPageSession = async () => {
     setPatch(createEmptyPatch());
+    setLastHydratedSelectionKey(null);
     setPrompt("");
     setReferenceUrl("");
     setIntent("implement");
@@ -572,35 +719,75 @@ export function App() {
         >
           <div className="space-y-2">
             {connectionState === "connected" ? (
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 overflow-hidden">
-                  {threadSummary ? (
-                    <span className="truncate text-muted-foreground text-xs">{threadSummary}</span>
-                  ) : (
-                    <span className="text-muted-foreground text-xs">No target thread</span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1">
-                  {serverState?.activeTarget && (
+              <>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 overflow-hidden">
+                    {threadSummary ? (
+                      <span className="truncate text-muted-foreground text-xs">
+                        {threadSummary}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground text-xs">
+                        Select a project and thread
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {serverState?.activeTarget && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={openLinkedThread}
+                        title="Open thread"
+                      >
+                        <LinkIcon className="size-3.5" />
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
-                      size="icon-sm"
-                      onClick={openLinkedThread}
-                      title="Open thread"
+                      size="sm"
+                      className="text-sm"
+                      onClick={() => setShowServerUrl(!showServerUrl)}
                     >
-                      <LinkIcon className="size-3.5" />
+                      {showServerUrl ? "Hide" : "Edit"}
                     </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-sm"
-                    onClick={() => setShowServerUrl(!showServerUrl)}
-                  >
-                    {showServerUrl ? "Hide" : "Edit"}
-                  </Button>
+                  </div>
                 </div>
-              </div>
+                {serverState && serverState.projects.length > 0 ? (
+                  <div className="grid gap-2">
+                    <FieldRow label="Project">
+                      <MiniSelect
+                        value={selectedProjectId}
+                        onChange={(projectId) => {
+                          const nextThread = sortThreadsByRecent(serverState.threads).find(
+                            (thread) => thread.projectId === projectId,
+                          );
+                          if (nextThread) {
+                            void selectThread(nextThread.threadId);
+                          }
+                        }}
+                        options={projectOptions}
+                      />
+                    </FieldRow>
+                    <FieldRow label="Thread">
+                      <MiniSelect
+                        value={serverState.activeTarget?.threadId ?? ""}
+                        onChange={(threadId) => {
+                          if (threadId) {
+                            void selectThread(threadId);
+                          }
+                        }}
+                        options={availableThreads.map(
+                          (thread: ChromeDesignExtensionThreadSummary) => ({
+                            value: thread.threadId,
+                            label: thread.title,
+                          }),
+                        )}
+                      />
+                    </FieldRow>
+                  </div>
+                ) : null}
+              </>
             ) : null}
 
             {(showServerUrl || connectionState !== "connected") && (

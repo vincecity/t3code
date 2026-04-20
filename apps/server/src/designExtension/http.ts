@@ -16,6 +16,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstab
 import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
 import { isLoopbackHostname } from "../http.ts";
+import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 
 const AUTHORIZATION_PREFIX = "Bearer ";
 const SESSION_TTL_MS = 1000 * 60 * 30;
@@ -230,7 +231,17 @@ export const designExtensionStateRouteLayer = HttpRouter.add(
     yield* authenticateExtensionRequest();
     const serverConfig = yield* ServerConfig;
     const serverEnvironment = yield* ServerEnvironment;
+    const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
     const descriptor = yield* serverEnvironment.getDescriptor;
+    const shellSnapshot = yield* projectionSnapshotQuery.getShellSnapshot().pipe(
+      Effect.mapError(
+        () =>
+          new DesignExtensionHttpError({
+            message: "Failed to load extension projects and threads.",
+            status: 500,
+          }),
+      ),
+    );
     const activeTarget = currentActiveTarget();
     const result = {
       ...(activeTarget ? { activeTarget } : {}),
@@ -238,8 +249,19 @@ export const designExtensionStateRouteLayer = HttpRouter.add(
       environment: descriptor,
       ...(latestImportAt ? { latestImportAt } : {}),
       latestImportSequence,
-      projects: [],
-      threads: [],
+      projects: shellSnapshot.projects.map((project) => ({
+        projectId: project.id,
+        title: project.title,
+        workspaceRoot: project.workspaceRoot,
+      })),
+      threads: shellSnapshot.threads.map((thread) => ({
+        interactionMode: thread.interactionMode,
+        projectId: thread.projectId,
+        runtimeMode: thread.runtimeMode,
+        threadId: thread.id,
+        title: thread.title,
+        updatedAt: thread.updatedAt,
+      })),
     } satisfies ChromeDesignExtensionState;
     return HttpServerResponse.jsonUnsafe(result satisfies ChromeDesignExtensionState, {
       status: 200,
